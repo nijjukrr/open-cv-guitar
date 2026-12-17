@@ -95,33 +95,43 @@ def crosses(p1, p2, a, b):
 
 
 def detect_sign(pts, size):
-    """Classify static hand sign from landmarks without keyboard input."""
+    """Classify static hand sign cleanly without colliding with pinch or strum."""
     wrist = pts[0]
-    index_up, middle_up, ring_up, pinky_up = (
-        dist(wrist, pts[tip]) > dist(wrist, pts[pip]) * 1.12
-        for tip, pip in ((8, 6), (12, 10), (16, 14), (20, 18))
-    )
+    up = []
+    curled = []
+    for mcp, pip, tip in ((5, 6, 8), (9, 10, 12), (13, 14, 16), (17, 18, 20)):
+        w_tip, w_pip = dist(wrist, pts[tip]), dist(wrist, pts[pip])
+        m_tip, m_pip = dist(pts[mcp], pts[tip]), dist(pts[mcp], pts[pip])
+        up.append(w_tip > w_pip * 1.15 and m_tip > m_pip * 1.35)
+        curled.append(w_tip < w_pip * 1.12 or m_tip < m_pip * 1.30)
+
+    idx_up, mid_up, ring_up, pinky_up = up
+    idx_dn, mid_dn, ring_dn, pinky_dn = curled
     thumb_out = (
-        dist(pts[4], pts[17]) > dist(pts[3], pts[17]) * 1.08
-        and dist(pts[4], pts[5]) > 0.45 * size
+        dist(pts[4], pts[17]) > dist(pts[3], pts[17]) * 1.05
+        and dist(pts[4], pts[5]) > 0.38 * size
     )
-    fingers = (index_up, middle_up, ring_up, pinky_up)
-    if fingers == (False, False, False, False):
-        if dist(pts[4], pts[9]) > 0.60 * size:
-            if pts[4][1] < pts[3][1] < pts[2][1] and pts[2][1] - pts[4][1] > 0.35 * size:
-                return "MUTE"
-            if pts[4][1] > pts[3][1] > pts[2][1] and pts[4][1] - pts[2][1] > 0.35 * size:
-                return "HUD"
-        if not thumb_out:
+
+    # Thumbs up / down (fingers curled, thumb vertical & far from middle knuckle)
+    if not idx_up and mid_dn and ring_dn and pinky_dn and dist(pts[4], pts[9]) > 0.55 * size:
+        if pts[4][1] < pts[3][1] < pts[2][1] and pts[2][1] - pts[4][1] > 0.32 * size:
+            return "MUTE"
+        if pts[4][1] > pts[3][1] > pts[2][1] and pts[4][1] - pts[2][1] > 0.32 * size:
+            return "HUD"
+
+    # Closed fist (all 4 fingers curled tightly into palm, never triggered on extended pinch)
+    if idx_dn and mid_dn and ring_dn and pinky_dn:
+        if dist(wrist, pts[8]) < dist(wrist, pts[5]) * 1.30 and not thumb_out:
             return "CLEAR"
         return None
-    if fingers == (True, False, False, True):
+
+    if idx_up and mid_dn and ring_dn and pinky_up:
         return "UNDO"
-    if fingers == (True, True, True, True) and thumb_out:
+    if idx_up and mid_up and ring_up and pinky_up and thumb_out:
         return "DARK"
-    if fingers == (True, True, True, False):
+    if idx_up and mid_up and ring_up and pinky_dn:
         return "SCALE"
-    if fingers == (False, False, False, True):
+    if idx_dn and mid_dn and ring_dn and pinky_up and dist(pts[4], pts[5]) > 0.38 * size:
         return "QUIT"
     return None
 
@@ -168,86 +178,116 @@ should_quit = False
 
 SIGN_ORDER = ("CLEAR", "UNDO", "DARK", "SCALE", "MUTE", "HUD", "QUIT")
 SIGNS = {
-    "CLEAR": {"title": "CLEAR", "pose": "Fist",      "label": "FIST: CLEAR",       "hold": 1.0,  "color": ORANGE,         "fingers": (0, 0, 0, 0), "thumb": "tucked"},
-    "UNDO":  {"title": "UNDO",  "pose": "Rock-On",   "label": "ROCK-ON: UNDO",     "hold": 0.7,  "color": CYAN,           "fingers": (1, 0, 0, 1), "thumb": "tucked"},
-    "DARK":  {"title": "DARK",  "pose": "Open Palm", "label": "PALM: DARK/CLEAR",  "hold": 0.8,  "color": CYAN,           "fingers": (1, 1, 1, 1), "thumb": "out"},
-    "SCALE": {"title": "SCALE", "pose": "3 Fingers", "label": "3-FINGERS: SCALE",  "hold": 0.8,  "color": (120, 255, 160), "fingers": (1, 1, 1, 0), "thumb": "tucked"},
-    "MUTE":  {"title": "MUTE",  "pose": "Thumb Up",  "label": "THUMB UP: MUTE",    "hold": 0.45, "color": (0, 220, 255),  "fingers": (0, 0, 0, 0), "thumb": "up"},
-    "HUD":   {"title": "HUD",   "pose": "Thumb Dn",  "label": "THUMB DN: HUD",     "hold": 0.7,  "color": CYAN,           "fingers": (0, 0, 0, 0), "thumb": "down"},
-    "QUIT":  {"title": "QUIT",  "pose": "Shaka",     "label": "SHAKA/PINKY: QUIT", "hold": 1.4,  "color": (80, 80, 255),  "fingers": (0, 0, 0, 1), "thumb": "out"},
+    "CLEAR": {"title": "CLEAR", "pose": "Fist",      "label": "FIST: CLEAR",      "hold": 0.9,  "color": ORANGE,          "fingers": (0, 0, 0, 0), "thumb": "tucked"},
+    "UNDO":  {"title": "UNDO",  "pose": "Rock-On",   "label": "ROCK-ON: UNDO",    "hold": 0.6,  "color": CYAN,            "fingers": (1, 0, 0, 1), "thumb": "tucked"},
+    "DARK":  {"title": "DARK",  "pose": "Palm",      "label": "PALM: DARK MODE",  "hold": 0.7,  "color": CYAN,            "fingers": (1, 1, 1, 1), "thumb": "out"},
+    "SCALE": {"title": "SCALE", "pose": "3 Fingers", "label": "3-FINGERS: SCALE", "hold": 0.7,  "color": (120, 255, 160), "fingers": (1, 1, 1, 0), "thumb": "tucked"},
+    "MUTE":  {"title": "MUTE",  "pose": "Thumb Up",  "label": "THUMB UP: MUTE",   "hold": 0.45, "color": (0, 220, 255),   "fingers": (0, 0, 0, 0), "thumb": "up"},
+    "HUD":   {"title": "HUD",   "pose": "Thumb Dn",  "label": "THUMB DN: HUD",    "hold": 0.6,  "color": CYAN,            "fingers": (0, 0, 0, 0), "thumb": "down"},
+    "QUIT":  {"title": "QUIT",  "pose": "Shaka",     "label": "SHAKA: QUIT",      "hold": 1.2,  "color": (90, 90, 255),   "fingers": (0, 0, 0, 1), "thumb": "out"},
 }
 
 
+def draw_glass_panel(img, x1, y1, x2, y2, border_col, border_w=1, alpha=0.58):
+    """Draw a translucent dark HUD panel with crisp corner accents."""
+    H, W = img.shape[:2]
+    x1, y1 = max(0, x1), max(0, y1)
+    x2, y2 = min(W, x2), min(H, y2)
+    if x2 <= x1 or y2 <= y1:
+        return
+    roi = img[y1:y2, x1:x2]
+    dark = np.full_like(roi, (18, 22, 28))
+    img[y1:y2, x1:x2] = cv2.addWeighted(roi, 1 - alpha, dark, alpha, 0)
+    cv2.rectangle(img, (x1, y1), (x2, y2), border_col, border_w, cv2.LINE_AA)
+    tick = min(8, (x2 - x1) // 4, (y2 - y1) // 4)
+    for cx, cy, sx, sy in ((x1, y1, 1, 1), (x2, y1, -1, 1), (x1, y2, 1, -1), (x2, y2, -1, -1)):
+        cv2.line(img, (cx, cy), (cx + sx * tick, cy), WHITE, 2, cv2.LINE_AA)
+        cv2.line(img, (cx, cy), (cx, cy + sy * tick), WHITE, 2, cv2.LINE_AA)
+
+
 def draw_hand_icon(img, cx, cy, cfg, active):
-    """Draw a mini stylized hand icon inside an OpenCV HUD card."""
+    """Draw a clean, self-contained stylized hand icon inside a 48x48 badge."""
     fg = cfg["color"] if active else WHITE
-    dim = (90, 100, 110)
-    # Palm base
-    cv2.rectangle(img, (cx - 11, cy - 2), (cx + 12, cy + 13), fg if active else CYAN, 1)
-    cv2.circle(img, (cx, cy + 6), 8, (40, 55, 65), -1)
-
-    # Four fingers (index, middle, ring, pinky)
-    for dx, up in zip((-9, -3, 3, 9), cfg["fingers"]):
-        if up:
-            cv2.line(img, (cx + dx, cy), (cx + int(dx * 1.2), cy - 17), fg, 2)
-            cv2.circle(img, (cx + int(dx * 1.2), cy - 17), 2, fg, -1)
-        else:
-            cv2.line(img, (cx + dx, cy), (cx + dx, cy + 6), dim, 2)
-
-    # Thumb orientation
+    dim = (95, 110, 125)
     thumb = cfg["thumb"]
-    if thumb == "up":
-        cv2.line(img, (cx - 9, cy + 3), (cx - 15, cy - 16), fg, 2)
-        cv2.circle(img, (cx - 15, cy - 16), 2, fg, -1)
-    elif thumb == "down":
-        cv2.line(img, (cx - 9, cy + 5), (cx - 15, cy + 21), fg, 2)
-        cv2.circle(img, (cx - 15, cy + 21), 2, fg, -1)
-    elif thumb == "out":
-        cv2.line(img, (cx - 10, cy + 6), (cx - 19, cy - 4), fg, 2)
-        cv2.circle(img, (cx - 19, cy - 4), 2, fg, -1)
+
+    if thumb in ("up", "down"):
+        # Side-view fist with vertical thumb strictly inside +/-16 px
+        palm = np.array([[cx - 4, cy - 3], [cx + 10, cy - 3], [cx + 10, cy + 9], [cx - 4, cy + 9]], np.int32)
+        cv2.fillPoly(img, [palm], (55, 72, 84))
+        cv2.polylines(img, [palm], True, CYAN if not active else fg, 1, cv2.LINE_AA)
+        for ky in (-1, 3, 7):
+            cv2.line(img, (cx + 1, cy + ky), (cx + 9, cy + ky), dim, 2, cv2.LINE_AA)
+        ty = cy - 16 if thumb == "up" else cy + 16
+        base_y = cy - 2 if thumb == "up" else cy + 8
+        cv2.line(img, (cx - 2, base_y), (cx - 6, ty), fg, 3, cv2.LINE_AA)
+        cv2.circle(img, (cx - 6, ty), 2, fg, -1, cv2.LINE_AA)
+        return
+
+    # Front-view tapered palm polygon strictly inside +/-16 px
+    y_off = 5 if not any(cfg["fingers"]) and thumb == "tucked" else 0
+    palm = np.array([
+        [cx - 9, cy + 2 - y_off], [cx + 9, cy + 2 - y_off],
+        [cx + 7, cy + 14 - y_off], [cx - 7, cy + 14 - y_off]
+    ], np.int32)
+    cv2.fillPoly(img, [palm], (55, 72, 84))
+    cv2.polylines(img, [palm], True, CYAN if not active else fg, 1, cv2.LINE_AA)
+
+    for (bx, tx), up in zip(((-7, -9), (-2, -2), (3, 4), (8, 10)), cfg["fingers"]):
+        if up:
+            cv2.line(img, (cx + bx, cy + 2 - y_off), (cx + tx, cy - 15 - y_off), fg, 2, cv2.LINE_AA)
+            cv2.circle(img, (cx + tx, cy - 15 - y_off), 2, fg, -1, cv2.LINE_AA)
+        else:
+            cv2.circle(img, (cx + bx, cy + 4 - y_off), 2, fg if y_off else dim, -1, cv2.LINE_AA)
+
+    if thumb == "out":
+        cv2.line(img, (cx - 7, cy + 9), (cx - 16, cy - 1), fg, 2, cv2.LINE_AA)
+        cv2.circle(img, (cx - 16, cy - 1), 2, fg, -1, cv2.LINE_AA)
     else:
-        cv2.line(img, (cx - 9, cy + 6), (cx + 2, cy + 6), dim, 2)
+        cv2.line(img, (cx - 7, cy + 8 - y_off), (cx + 3, cy + 8 - y_off), fg if y_off else dim, 2, cv2.LINE_AA)
 
 
-def draw_hud_cards(frame, active_progress):
-    """Render visual sign legend cards along the bottom of the OpenCV frame."""
-    H, W = frame.shape[:2]
+def hud_card_rects(W, H):
+    """Return list of (sign_key, x1, y1, x2, y2) for the bottom sign dock."""
     n = len(SIGN_ORDER)
-    margin = max(12, W // 64)
-    gap = max(6, W // 128)
-    card_h = 56 if W >= 900 else 46
+    margin = max(18, W // 48)
+    gap = max(8, W // 110)
+    card_h = 70 if W >= 900 else 56
     card_w = (W - 2 * margin - (n - 1) * gap) // n
     y1 = H - card_h - 14
     y2 = H - 14
+    return [(key, margin + i * (card_w + gap), y1, margin + i * (card_w + gap) + card_w, y2)
+            for i, key in enumerate(SIGN_ORDER)]
 
-    # Translucent dark bar behind all cards
-    roi = frame[y1 - 6:H, 0:W]
-    dark = np.zeros_like(roi)
-    frame[y1 - 6:H, 0:W] = cv2.addWeighted(roi, 0.45, dark, 0.55, 0)
 
-    for i, key in enumerate(SIGN_ORDER):
+def draw_hud_cards(frame, active_progress):
+    """Render sleek visual sign legend cards along the bottom of the OpenCV frame."""
+    H, W = frame.shape[:2]
+    for key, x1, y1, x2, y2 in hud_card_rects(W, H):
         cfg = SIGNS[key]
-        x1 = margin + i * (card_w + gap)
-        x2 = x1 + card_w
         prog = active_progress.get(key)
         active = prog is not None
-        border_col = cfg["color"] if active else (110, 140, 155)
+        border_col = cfg["color"] if active else (85, 115, 130)
+        draw_glass_panel(frame, x1, y1, x2, y2, border_col, 2 if active else 1, alpha=0.68 if active else 0.58)
 
-        cv2.rectangle(frame, (x1, y1), (x2, y2), border_col, 2 if active else 1)
-        icon_cx = x1 + min(30, card_w // 4)
-        icon_cy = (y1 + y2) // 2
-        draw_hand_icon(frame, icon_cx, icon_cy, cfg, active)
+        badge_pad = 9
+        badge_sz = (y2 - y1) - 2 * badge_pad
+        bx1, by1 = x1 + badge_pad, y1 + badge_pad
+        bx2, by2 = bx1 + badge_sz, by1 + badge_sz
+        cv2.rectangle(frame, (bx1, by1), (bx2, by2), (45, 65, 78), -1)
+        cv2.rectangle(frame, (bx1, by1), (bx2, by2), cfg["color"] if active else (90, 120, 135), 1, cv2.LINE_AA)
+        draw_hand_icon(frame, (bx1 + bx2) // 2, (by1 + by2) // 2, cfg, active)
 
-        tx = icon_cx + 22
-        font_scale = 0.48 if W >= 900 else 0.36
-        cv2.putText(frame, cfg["title"], (tx, y1 + 22),
-                    cv2.FONT_HERSHEY_SIMPLEX, font_scale, cfg["color"] if active else WHITE, 2 if active else 1)
-        cv2.putText(frame, cfg["pose"], (tx, y1 + 42),
-                    cv2.FONT_HERSHEY_SIMPLEX, font_scale * 0.82, CYAN, 1)
+        tx = bx2 + 10
+        font_scale = 0.50 if W >= 900 else 0.36
+        cv2.putText(frame, cfg["title"], (tx, y1 + 27),
+                    cv2.FONT_HERSHEY_SIMPLEX, font_scale, cfg["color"] if active else WHITE, 2 if active else 1, cv2.LINE_AA)
+        cv2.putText(frame, cfg["pose"], (tx, y1 + 49),
+                    cv2.FONT_HERSHEY_SIMPLEX, font_scale * 0.80, CYAN, 1, cv2.LINE_AA)
 
         if active:
-            fill_w = max(2, int((card_w - 4) * prog))
-            cv2.rectangle(frame, (x1 + 2, y2 - 5), (x1 + 2 + fill_w, y2 - 2), cfg["color"], -1)
+            fill_w = max(2, int((x2 - x1 - 6) * prog))
+            cv2.rectangle(frame, (x1 + 3, y2 - 5), (x1 + 3 + fill_w, y2 - 2), cfg["color"], -1)
 
 
 # =====================================================================
@@ -310,17 +350,29 @@ while True:
                 cv2.circle(glow, p, 12, CYAN, -1)
                 cv2.circle(frame, p, 4, (255, 255, 255), -1)
 
-            # --- PINCH = draw a string, OR hold a hand sign for controls ---
+            # --- PINCH = draw a string, OR hold a hand sign / touch a HUD card ---
             size = dist(pts[0], pts[9]) + 1e-6            # hand size: wrist -> middle knuckle
             pinch_d = dist(pts[4], pts[8])                # thumb tip <-> index tip
             pinch_pt = ((pts[4][0] + pts[8][0]) // 2,     # point between the two tips
                         (pts[4][1] + pts[8][1]) // 2)
-            sign = detect_sign(pts, size) if drawing.get(label) is None else None
+            tip_idx = pts[8]
+
+            # Allow touching a bottom HUD card with index tip (when HUD is visible)
+            hover_sign = None
+            if show_hud and drawing.get(label) is None:
+                for key, x1, y1, x2, y2 in hud_card_rects(W, H):
+                    if x1 <= tip_idx[0] <= x2 and y1 <= tip_idx[1] <= y2:
+                        hover_sign = key
+                        break
+
+            sign = hover_sign or (detect_sign(pts, size) if drawing.get(label) is None else None)
+            index_extended = dist(pts[0], pts[8]) > dist(pts[0], pts[5]) * 1.15
 
             if drawing.get(label) is None:                # not drawing yet
-                if sign is None and pinch_d < 0.30 * size:  # fingers close -> start drawing
+                if hover_sign is None and index_extended and pinch_d < 0.30 * size:
                     drawing[label] = pinch_pt
                     last_pinch[label] = pinch_pt
+                    sign = None                           # pinch takes priority over fist/etc.
             else:                                         # currently drawing
                 if pinch_d > 0.45 * size:                 # fingers opened -> finish string
                     start, end = drawing[label], last_pinch[label]
@@ -437,14 +489,27 @@ while True:
 
     # --- on-screen HUD & visual sign legend ---
     if show_hud:
-        cv2.putText(frame, f"STRINGS: {len(strings)}", (40, 55), cv2.FONT_HERSHEY_SIMPLEX, 1.15, WHITE, 3)
-        cv2.putText(frame, f"SCALE: {SCALE_NAME}", (40, 88), cv2.FONT_HERSHEY_SIMPLEX, 0.65, CYAN, 2)
-        cv2.putText(frame, "PINCH + DRAG = draw string  |  swipe index/middle finger = play",
-                    (40, 118), cv2.FONT_HERSHEY_SIMPLEX, 0.6, WHITE, 1)
+        draw_glass_panel(frame, 18, 14, 340, 82, CYAN)
+        cv2.putText(frame, f"STRINGS: {len(strings)}", (34, 46),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.90, WHITE, 2, cv2.LINE_AA)
+        cv2.putText(frame, f"SCALE: {SCALE_NAME}", (34, 71),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.52, CYAN, 1, cv2.LINE_AA)
+
+        hint = "PINCH: Draw  |  SWIPE: Play  |  SIGN or TAP"
+        (hw, _), _ = cv2.getTextSize(hint, cv2.FONT_HERSHEY_SIMPLEX, 0.44, 1)
+        hint_x1 = max(360, W - hw - 46)
+        draw_glass_panel(frame, hint_x1, 14, W - 18, 54, (90, 125, 140))
+        cv2.putText(frame, hint, (hint_x1 + 14, 39),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.44, WHITE, 1, cv2.LINE_AA)
         draw_hud_cards(frame, active_progress)
 
     if now < status_until and status_msg:
-        cv2.putText(frame, status_msg, (320, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.95, ORANGE, 3)
+        (tw, _), _ = cv2.getTextSize(status_msg, cv2.FONT_HERSHEY_SIMPLEX, 0.72, 2)
+        tx1 = max(20, W // 2 - tw // 2 - 24)
+        tx2 = min(W - 20, W // 2 + tw // 2 + 24)
+        draw_glass_panel(frame, tx1, 14, tx2, 58, ORANGE, 2, alpha=0.72)
+        cv2.putText(frame, status_msg, (tx1 + 24, 44),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.72, ORANGE, 2, cv2.LINE_AA)
 
     cv2.imshow("Air Guitar", frame)
     cv2.waitKey(1)                                # pump OpenCV GUI events (no keyboard controls)

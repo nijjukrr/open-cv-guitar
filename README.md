@@ -107,15 +107,16 @@ python3.11 -m venv .venv
 |---|---|
 | **Draw a string** | Pinch thumb + index together → drag → release |
 | **Play** | Swipe your **index** or **middle** fingertip through a string |
-| **Clear all strings** | Hold a **Closed Fist** ✊ (`1.0 s`) |
-| **Undo last string** | Hold **Rock-On** 🤘 — index + pinky up (`0.7 s`) |
-| **Clear / dark video** | Hold **Open Palm** 🖐️ — all 5 fingers open (`0.8 s`) |
-| **Switch scale** | Hold **3 Fingers** 3️⃣ — index + middle + ring up (`0.8 s`: C Pentatonic / A Minor Blues / D Dorian / Hirajoshi) |
-| **Mute all sound** | Hold **Thumbs Up** 👍 (`0.45 s`) |
-| **Toggle HUD cards** | Hold **Thumbs Down** 👎 (`0.7 s`) |
-| **Quit** | Hold **Shaka / Pinky** 🤙 (`1.4 s`) or close the window |
+| **Clear all strings** | Hold a **Closed Fist** ✊ (`0.9 s`) or tap **CLEAR** |
+| **Undo last string** | Hold **Rock-On** 🤘 — index + pinky up (`0.6 s`) or tap **UNDO** |
+| **Clear / dark video** | Hold **Open Palm** 🖐️ — all 5 fingers open (`0.7 s`) or tap **DARK** |
+| **Switch scale** | Hold **3 Fingers** 3️⃣ — index + middle + ring up (`0.7 s`) or tap **SCALE** |
+| **Mute all sound** | Hold **Thumbs Up** 👍 (`0.45 s`) or tap **MUTE** |
+| **Toggle HUD cards** | Hold **Thumbs Down** 👎 (`0.6 s`) or tap **HUD** |
+| **Quit** | Hold **Shaka** 🤙 — thumb + pinky out (`1.2 s`), tap **QUIT**, or close the window |
 
 **Tips:**
+- Trigger any control either by holding its **hand sign** anywhere on screen or by pointing your **index fingertip** over its bottom HUD card.
 - Use good light on your hands and a plain background for smooth tracking.
 - Draw 4–5 strings of different lengths (like a harp), then sweep through them all.
 - Sit about an arm's length from the camera so both hands are visible.
