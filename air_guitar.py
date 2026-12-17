@@ -4,12 +4,13 @@ Iron-Man style AIR GUITAR  -  draw your own strings in the air and play them!
 DRAW : PINCH thumb + index together, drag, then release  -> a new string appears
        (longer string = lower note, shorter = higher note)
 PLAY : swipe your INDEX or MIDDLE fingertip (either hand) through a string
-KEYS : C = clear all strings   U = undo last string   B = dark/clear video   Q = quit
+SIGNS: FIST (hold) = clear  |  ROCK-ON = undo  |  OPEN PALM = dark/clear  |  SHAKA/PINKY = quit
 
 Tech: Python + OpenCV (camera & drawing) + MediaPipe (hand tracking)
       + NumPy (maths) + pygame (sound)
 See CODE_EXPLAINED.md for a full walkthrough.
 """
+import os                   # platform check for camera backend
 import time                 # timestamps for cooldowns and animations
 import math                 # hypot (distance), pi, sin
 import cv2                  # OpenCV: webcam, drawing, window
@@ -86,6 +87,29 @@ def crosses(p1, p2, a, b):
     return _ccw(p1, a, b) != _ccw(p2, a, b) and _ccw(p1, p2, a) != _ccw(p1, p2, b)
 
 
+def detect_sign(pts, size):
+    """Classify static hand sign from landmarks without keyboard input."""
+    wrist = pts[0]
+    index_up, middle_up, ring_up, pinky_up = (
+        dist(wrist, pts[tip]) > dist(wrist, pts[pip]) * 1.12
+        for tip, pip in ((8, 6), (12, 10), (16, 14), (20, 18))
+    )
+    thumb_out = (
+        dist(pts[4], pts[17]) > dist(pts[3], pts[17]) * 1.08
+        and dist(pts[4], pts[5]) > 0.45 * size
+    )
+    fingers = (index_up, middle_up, ring_up, pinky_up)
+    if fingers == (False, False, False, False) and not thumb_out:
+        return "CLEAR"
+    if fingers == (True, False, False, True):
+        return "UNDO"
+    if fingers == (True, True, True, True) and thumb_out:
+        return "DARK"
+    if fingers == (False, False, False, True):
+        return "QUIT"
+    return None
+
+
 # =====================================================================
 # 3) HAND TRACKING + CAMERA SETUP
 # =====================================================================
@@ -97,8 +121,9 @@ CONNECTIONS = mp_hands.HAND_CONNECTIONS                # which of the 21 points 
 
 cap = None
 print("Opening camera... if your OS asks, click ALLOW.")
+backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
 for attempt in range(30):                     # retry for ~60 s (gives time to grant permission)
-    cap = cv2.VideoCapture(0)                 # 0 = default webcam
+    cap = cv2.VideoCapture(0, backend)        # 0 = default webcam (DirectShow on Windows avoids MSMF stride error)
     if cap.isOpened() and cap.read()[0]:      # opened AND delivered a frame -> ready
         break
     cap.release()
@@ -119,6 +144,17 @@ strings = []        # every drawn string: {"a": start, "b": end, "note": index, 
 drawing = {}        # hand label -> start point while that hand is pinching
 last_pinch = {}     # hand label -> latest pinch point (used as the string's end)
 prev_tip = {}       # (hand label, finger id) -> fingertip position in the previous frame
+sign_state = {}     # hand label -> {"sign": name, "start": time, "latched": bool}
+status_msg = ""     # short HUD feedback toast when a sign action fires
+status_until = 0.0
+should_quit = False
+
+SIGNS = {
+    "CLEAR": {"label": "FIST: CLEAR", "hold": 1.0, "color": ORANGE},
+    "UNDO":  {"label": "ROCK-ON: UNDO", "hold": 0.7, "color": CYAN},
+    "DARK":  {"label": "OPEN PALM: DARK/CLEAR", "hold": 0.8, "color": CYAN},
+    "QUIT":  {"label": "SHAKA / PINKY: QUIT", "hold": 1.4, "color": (80, 80, 255)},
+}
 
 
 # =====================================================================
@@ -180,14 +216,15 @@ while True:
                 cv2.circle(glow, p, 12, CYAN, -1)
                 cv2.circle(frame, p, 4, (255, 255, 255), -1)
 
-            # --- PINCH = draw a string ---
+            # --- PINCH = draw a string, OR hold a hand sign for controls ---
             size = dist(pts[0], pts[9]) + 1e-6            # hand size: wrist -> middle knuckle
             pinch_d = dist(pts[4], pts[8])                # thumb tip <-> index tip
             pinch_pt = ((pts[4][0] + pts[8][0]) // 2,     # point between the two tips
                         (pts[4][1] + pts[8][1]) // 2)
+            sign = detect_sign(pts, size) if drawing.get(label) is None else None
 
             if drawing.get(label) is None:                # not drawing yet
-                if pinch_d < 0.30 * size:                 # fingers close -> start drawing
+                if sign is None and pinch_d < 0.30 * size:  # fingers close -> start drawing
                     drawing[label] = pinch_pt
                     last_pinch[label] = pinch_pt
             else:                                         # currently drawing
@@ -202,12 +239,59 @@ while True:
                     last_pinch[label] = pinch_pt          # still pinching -> follow the hand
 
             if drawing.get(label) is not None:            # show the string being drawn
+                sign_state.pop(label, None)
                 cv2.line(glow, drawing[label], last_pinch[label], ORANGE, 6)
                 cv2.line(frame, drawing[label], last_pinch[label], WHITE, 1)
                 cv2.circle(glow, last_pinch[label], 18, ORANGE, -1)
                 for f in (8, 12):                         # this hand can't play while drawing
                     prev_tip.pop((label, f), None)
                 continue
+
+            if sign is not None:
+                st = sign_state.get(label)
+                if st is None or st["sign"] != sign:
+                    st = {"sign": sign, "start": now, "latched": False}
+                    sign_state[label] = st
+
+                cfg = SIGNS[sign]
+                if not st["latched"]:
+                    progress = min(1.0, (now - st["start"]) / cfg["hold"])
+                    center = pts[9]
+                    radius = max(28, int(size * 0.42))
+                    cv2.ellipse(glow, center, (radius, radius), -90, 0, int(360 * progress), cfg["color"], 8)
+                    cv2.ellipse(frame, center, (radius, radius), -90, 0, int(360 * progress), WHITE, 2)
+                    cv2.putText(frame, f"{cfg['label']} ({int(progress * 100)}%)",
+                                (center[0] - 90, max(30, center[1] - radius - 14)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, cfg["color"], 2)
+
+                    if progress >= 1.0:
+                        st["latched"] = True
+                        status_until = now + 1.5
+                        if sign == "CLEAR":
+                            strings.clear()
+                            status_msg = "CLEARED ALL STRINGS"
+                        elif sign == "UNDO":
+                            if strings:
+                                strings.pop()
+                                status_msg = "UNDID LAST STRING"
+                            else:
+                                status_msg = "NO STRINGS TO UNDO"
+                        elif sign == "DARK":
+                            DARK_MODE = not DARK_MODE
+                            status_msg = f"DARK MODE {'ON' if DARK_MODE else 'OFF'}"
+                        elif sign == "QUIT":
+                            status_msg = "QUITTING..."
+                            should_quit = True
+                else:
+                    cv2.putText(frame, f"{cfg['label']} - RELEASE HAND",
+                                (pts[9][0] - 110, max(30, pts[9][1] - 40)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.55, WHITE, 2)
+
+                for f in (8, 12):                         # prevent strums while holding a control sign
+                    prev_tip.pop((label, f), None)
+                continue
+
+            sign_state.pop(label, None)
 
             # --- PLAY: index (8) and middle (12) fingertips strum ---
             for f in (8, 12):
@@ -229,6 +313,9 @@ while True:
     for label in list(drawing):
         if label not in seen:
             drawing[label] = None
+    for label in list(sign_state):
+        if label not in seen:
+            sign_state.pop(label)
 
     for s in strings:
         draw_string(glow, frame, s, now)
@@ -241,21 +328,17 @@ while True:
 
     # --- on-screen help text ---
     cv2.putText(frame, f"STRINGS: {len(strings)}", (40, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.3, WHITE, 3)
+    if now < status_until and status_msg:
+        cv2.putText(frame, status_msg, (320, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.95, ORANGE, 3)
     cv2.putText(frame, "PINCH + DRAG = draw string  |  swipe index/middle finger = play",
                 (40, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.65, CYAN, 2)
-    cv2.putText(frame, "C = clear   U = undo   B = dark/clear   Q = quit", (40, 130),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.65, CYAN, 2)
+    cv2.putText(frame, "SIGNS (hold): FIST = clear | ROCK-ON = undo | PALM = dark | SHAKA/PINKY = quit",
+                (40, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.65, CYAN, 2)
 
     cv2.imshow("Air Guitar", frame)
-    k = cv2.waitKey(1) & 0xFF                     # read a key press (if any)
-    if k == ord("q"):
+    cv2.waitKey(1)                                # pump OpenCV GUI events (no keyboard controls)
+    if should_quit or cv2.getWindowProperty("Air Guitar", cv2.WND_PROP_VISIBLE) < 1:
         break
-    elif k == ord("c"):
-        strings.clear()
-    elif k == ord("u") and strings:
-        strings.pop()
-    elif k == ord("b"):
-        DARK_MODE = not DARK_MODE                 # switch clear <-> dark video
 
 cap.release()                                     # free the webcam
 cv2.destroyAllWindows()

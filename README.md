@@ -107,10 +107,10 @@ python3.11 -m venv .venv
 |---|---|
 | **Draw a string** | Pinch thumb + index together → drag → release |
 | **Play** | Swipe your **index** or **middle** fingertip through a string |
-| **Clear all strings** | Press **C** |
-| **Undo last string** | Press **U** |
-| **Clear / dark video** | Press **B** (dark mode makes the glow pop more) |
-| **Quit** | Press **Q** |
+| **Clear all strings** | Hold a **Closed Fist** ✊ (1.0 s) |
+| **Undo last string** | Hold **Rock-On** 🤘 — index + pinky up (0.7 s) |
+| **Clear / dark video** | Hold **Open Palm** 🖐️ — all 5 fingers open (0.8 s) |
+| **Quit** | Hold **Shaka / Pinky** 🤙 (1.4 s) or close the window |
 
 **Tips:**
 - Use good light on your hands and a plain background for smooth tracking.
