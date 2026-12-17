@@ -4,7 +4,8 @@ Iron-Man style AIR GUITAR  -  draw your own strings in the air and play them!
 DRAW : PINCH thumb + index together, drag, then release  -> a new string appears
        (longer string = lower note, shorter = higher note)
 PLAY : swipe your INDEX or MIDDLE fingertip (either hand) through a string
-SIGNS: FIST (hold) = clear  |  ROCK-ON = undo  |  OPEN PALM = dark/clear  |  SHAKA/PINKY = quit
+SIGNS: FIST = clear  |  ROCK-ON = undo  |  PALM = dark  |  3-FINGERS = scale
+       THUMB UP = mute  |  THUMB DOWN = hud  |  SHAKA/PINKY = quit
 
 Tech: Python + OpenCV (camera & drawing) + MediaPipe (hand tracking)
       + NumPy (maths) + pygame (sound)
@@ -49,17 +50,23 @@ def midi_hz(m):
     return 440.0 * 2 ** ((m - 69) / 12)
 
 
-# C major pentatonic (C D E G A) across several octaves:
-# every note sounds good with every other note, so ANY strings you draw sound musical
-SCALE = [o + s for o in (36, 48, 60, 72) for s in (0, 2, 4, 7, 9)]
-SCALE = [m for m in SCALE if 40 <= m <= 79]    # keep a guitar-like range (E2..G5)
+# Musical scales across guitar range (E2..G5, MIDI 40..79)
+SCALES = [
+    ("C PENTATONIC", [o + s for o in (36, 48, 60, 72) for s in (0, 2, 4, 7, 9)]),
+    ("A MINOR BLUES", [o + s for o in (33, 45, 57, 69) for s in (0, 3, 5, 6, 7, 10)]),
+    ("D DORIAN", [o + s for o in (38, 50, 62, 74) for s in (0, 2, 3, 5, 7, 9, 10)]),
+    ("HIRAJOSHI", [o + s for o in (36, 48, 60, 72) for s in (0, 2, 3, 7, 8)]),
+]
+SCALES = [(name, sorted({m for m in notes if 40 <= m <= 79})) for name, notes in SCALES]
+scale_idx = 0
+SCALE_NAME, SCALE = SCALES[scale_idx]
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 pygame.mixer.pre_init(SR, -16, 2, 512)         # 44.1 kHz, 16-bit, stereo, small buffer = low lag
 pygame.mixer.init()
 pygame.mixer.set_num_channels(32)              # up to 32 notes ringing at the same time
 print("Generating guitar sounds...")
-SOUNDS = [pluck(midi_hz(m)) for m in SCALE]    # pre-build every note once at startup
+NOTE_SOUNDS = {m: pluck(midi_hz(m)) for m in range(40, 80)}  # pre-build all notes once at startup
 
 
 # =====================================================================
@@ -99,12 +106,21 @@ def detect_sign(pts, size):
         and dist(pts[4], pts[5]) > 0.45 * size
     )
     fingers = (index_up, middle_up, ring_up, pinky_up)
-    if fingers == (False, False, False, False) and not thumb_out:
-        return "CLEAR"
+    if fingers == (False, False, False, False):
+        if dist(pts[4], pts[9]) > 0.60 * size:
+            if pts[4][1] < pts[3][1] < pts[2][1] and pts[2][1] - pts[4][1] > 0.35 * size:
+                return "MUTE"
+            if pts[4][1] > pts[3][1] > pts[2][1] and pts[4][1] - pts[2][1] > 0.35 * size:
+                return "HUD"
+        if not thumb_out:
+            return "CLEAR"
+        return None
     if fingers == (True, False, False, True):
         return "UNDO"
     if fingers == (True, True, True, True) and thumb_out:
         return "DARK"
+    if fingers == (True, True, True, False):
+        return "SCALE"
     if fingers == (False, False, False, True):
         return "QUIT"
     return None
@@ -147,14 +163,91 @@ prev_tip = {}       # (hand label, finger id) -> fingertip position in the previ
 sign_state = {}     # hand label -> {"sign": name, "start": time, "latched": bool}
 status_msg = ""     # short HUD feedback toast when a sign action fires
 status_until = 0.0
+show_hud = True
 should_quit = False
 
+SIGN_ORDER = ("CLEAR", "UNDO", "DARK", "SCALE", "MUTE", "HUD", "QUIT")
 SIGNS = {
-    "CLEAR": {"label": "FIST: CLEAR", "hold": 1.0, "color": ORANGE},
-    "UNDO":  {"label": "ROCK-ON: UNDO", "hold": 0.7, "color": CYAN},
-    "DARK":  {"label": "OPEN PALM: DARK/CLEAR", "hold": 0.8, "color": CYAN},
-    "QUIT":  {"label": "SHAKA / PINKY: QUIT", "hold": 1.4, "color": (80, 80, 255)},
+    "CLEAR": {"title": "CLEAR", "pose": "Fist",      "label": "FIST: CLEAR",       "hold": 1.0,  "color": ORANGE,         "fingers": (0, 0, 0, 0), "thumb": "tucked"},
+    "UNDO":  {"title": "UNDO",  "pose": "Rock-On",   "label": "ROCK-ON: UNDO",     "hold": 0.7,  "color": CYAN,           "fingers": (1, 0, 0, 1), "thumb": "tucked"},
+    "DARK":  {"title": "DARK",  "pose": "Open Palm", "label": "PALM: DARK/CLEAR",  "hold": 0.8,  "color": CYAN,           "fingers": (1, 1, 1, 1), "thumb": "out"},
+    "SCALE": {"title": "SCALE", "pose": "3 Fingers", "label": "3-FINGERS: SCALE",  "hold": 0.8,  "color": (120, 255, 160), "fingers": (1, 1, 1, 0), "thumb": "tucked"},
+    "MUTE":  {"title": "MUTE",  "pose": "Thumb Up",  "label": "THUMB UP: MUTE",    "hold": 0.45, "color": (0, 220, 255),  "fingers": (0, 0, 0, 0), "thumb": "up"},
+    "HUD":   {"title": "HUD",   "pose": "Thumb Dn",  "label": "THUMB DN: HUD",     "hold": 0.7,  "color": CYAN,           "fingers": (0, 0, 0, 0), "thumb": "down"},
+    "QUIT":  {"title": "QUIT",  "pose": "Shaka",     "label": "SHAKA/PINKY: QUIT", "hold": 1.4,  "color": (80, 80, 255),  "fingers": (0, 0, 0, 1), "thumb": "out"},
 }
+
+
+def draw_hand_icon(img, cx, cy, cfg, active):
+    """Draw a mini stylized hand icon inside an OpenCV HUD card."""
+    fg = cfg["color"] if active else WHITE
+    dim = (90, 100, 110)
+    # Palm base
+    cv2.rectangle(img, (cx - 11, cy - 2), (cx + 12, cy + 13), fg if active else CYAN, 1)
+    cv2.circle(img, (cx, cy + 6), 8, (40, 55, 65), -1)
+
+    # Four fingers (index, middle, ring, pinky)
+    for dx, up in zip((-9, -3, 3, 9), cfg["fingers"]):
+        if up:
+            cv2.line(img, (cx + dx, cy), (cx + int(dx * 1.2), cy - 17), fg, 2)
+            cv2.circle(img, (cx + int(dx * 1.2), cy - 17), 2, fg, -1)
+        else:
+            cv2.line(img, (cx + dx, cy), (cx + dx, cy + 6), dim, 2)
+
+    # Thumb orientation
+    thumb = cfg["thumb"]
+    if thumb == "up":
+        cv2.line(img, (cx - 9, cy + 3), (cx - 15, cy - 16), fg, 2)
+        cv2.circle(img, (cx - 15, cy - 16), 2, fg, -1)
+    elif thumb == "down":
+        cv2.line(img, (cx - 9, cy + 5), (cx - 15, cy + 21), fg, 2)
+        cv2.circle(img, (cx - 15, cy + 21), 2, fg, -1)
+    elif thumb == "out":
+        cv2.line(img, (cx - 10, cy + 6), (cx - 19, cy - 4), fg, 2)
+        cv2.circle(img, (cx - 19, cy - 4), 2, fg, -1)
+    else:
+        cv2.line(img, (cx - 9, cy + 6), (cx + 2, cy + 6), dim, 2)
+
+
+def draw_hud_cards(frame, active_progress):
+    """Render visual sign legend cards along the bottom of the OpenCV frame."""
+    H, W = frame.shape[:2]
+    n = len(SIGN_ORDER)
+    margin = max(12, W // 64)
+    gap = max(6, W // 128)
+    card_h = 56 if W >= 900 else 46
+    card_w = (W - 2 * margin - (n - 1) * gap) // n
+    y1 = H - card_h - 14
+    y2 = H - 14
+
+    # Translucent dark bar behind all cards
+    roi = frame[y1 - 6:H, 0:W]
+    dark = np.zeros_like(roi)
+    frame[y1 - 6:H, 0:W] = cv2.addWeighted(roi, 0.45, dark, 0.55, 0)
+
+    for i, key in enumerate(SIGN_ORDER):
+        cfg = SIGNS[key]
+        x1 = margin + i * (card_w + gap)
+        x2 = x1 + card_w
+        prog = active_progress.get(key)
+        active = prog is not None
+        border_col = cfg["color"] if active else (110, 140, 155)
+
+        cv2.rectangle(frame, (x1, y1), (x2, y2), border_col, 2 if active else 1)
+        icon_cx = x1 + min(30, card_w // 4)
+        icon_cy = (y1 + y2) // 2
+        draw_hand_icon(frame, icon_cx, icon_cy, cfg, active)
+
+        tx = icon_cx + 22
+        font_scale = 0.48 if W >= 900 else 0.36
+        cv2.putText(frame, cfg["title"], (tx, y1 + 22),
+                    cv2.FONT_HERSHEY_SIMPLEX, font_scale, cfg["color"] if active else WHITE, 2 if active else 1)
+        cv2.putText(frame, cfg["pose"], (tx, y1 + 42),
+                    cv2.FONT_HERSHEY_SIMPLEX, font_scale * 0.82, CYAN, 1)
+
+        if active:
+            fill_w = max(2, int((card_w - 4) * prog))
+            cv2.rectangle(frame, (x1 + 2, y2 - 5), (x1 + 2 + fill_w, y2 - 2), cfg["color"], -1)
 
 
 # =====================================================================
@@ -198,6 +291,7 @@ while True:
     glow = np.zeros_like(frame)                   # separate black layer for glowing things
     now = time.time()
     seen = set()                                  # hands visible in this frame
+    active_progress = {}                          # sign_key -> max hold progress across hands
 
     if res.multi_hand_landmarks:
         for hi, lm in enumerate(res.multi_hand_landmarks):
@@ -232,8 +326,10 @@ while True:
                     start, end = drawing[label], last_pinch[label]
                     drawing[label] = None
                     if dist(start, end) >= 60:            # ignore tiny accidental pinches
+                        length = dist(start, end)
                         strings.append({"a": start, "b": end,
-                                        "note": note_for_length(dist(start, end)),
+                                        "length": length,
+                                        "note": note_for_length(length),
                                         "last": 0})
                 else:
                     last_pinch[label] = pinch_pt          # still pinching -> follow the hand
@@ -256,6 +352,7 @@ while True:
                 cfg = SIGNS[sign]
                 if not st["latched"]:
                     progress = min(1.0, (now - st["start"]) / cfg["hold"])
+                    active_progress[sign] = max(active_progress.get(sign, 0.0), progress)
                     center = pts[9]
                     radius = max(28, int(size * 0.42))
                     cv2.ellipse(glow, center, (radius, radius), -90, 0, int(360 * progress), cfg["color"], 8)
@@ -279,6 +376,18 @@ while True:
                         elif sign == "DARK":
                             DARK_MODE = not DARK_MODE
                             status_msg = f"DARK MODE {'ON' if DARK_MODE else 'OFF'}"
+                        elif sign == "SCALE":
+                            scale_idx = (scale_idx + 1) % len(SCALES)
+                            SCALE_NAME, SCALE = SCALES[scale_idx]
+                            for s in strings:
+                                s["note"] = note_for_length(s["length"])
+                            status_msg = f"SCALE: {SCALE_NAME}"
+                        elif sign == "MUTE":
+                            pygame.mixer.stop()
+                            status_msg = "MUTED ALL SOUND"
+                        elif sign == "HUD":
+                            show_hud = not show_hud
+                            status_msg = f"HUD {'ON' if show_hud else 'OFF'}"
                         elif sign == "QUIT":
                             status_msg = "QUITTING..."
                             should_quit = True
@@ -301,7 +410,7 @@ while True:
                     for s in strings:
                         # moved through the string AND not played in the last 0.15 s
                         if now - s["last"] > 0.15 and crosses(p, cur, s["a"], s["b"]):
-                            SOUNDS[s["note"]].play()
+                            NOTE_SOUNDS[SCALE[s["note"]]].play()
                             s["last"] = now               # also starts the wobble animation
                 prev_tip[(label, f)] = cur
                 cv2.circle(glow, cur, 16, ORANGE, -1)     # orange dot = "playing" fingertip
@@ -326,14 +435,16 @@ while True:
     if DARK_MODE:                                 # extra glow pass only in dark mode
         frame = cv2.add(frame, glow)
 
-    # --- on-screen help text ---
-    cv2.putText(frame, f"STRINGS: {len(strings)}", (40, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.3, WHITE, 3)
+    # --- on-screen HUD & visual sign legend ---
+    if show_hud:
+        cv2.putText(frame, f"STRINGS: {len(strings)}", (40, 55), cv2.FONT_HERSHEY_SIMPLEX, 1.15, WHITE, 3)
+        cv2.putText(frame, f"SCALE: {SCALE_NAME}", (40, 88), cv2.FONT_HERSHEY_SIMPLEX, 0.65, CYAN, 2)
+        cv2.putText(frame, "PINCH + DRAG = draw string  |  swipe index/middle finger = play",
+                    (40, 118), cv2.FONT_HERSHEY_SIMPLEX, 0.6, WHITE, 1)
+        draw_hud_cards(frame, active_progress)
+
     if now < status_until and status_msg:
-        cv2.putText(frame, status_msg, (320, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.95, ORANGE, 3)
-    cv2.putText(frame, "PINCH + DRAG = draw string  |  swipe index/middle finger = play",
-                (40, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.65, CYAN, 2)
-    cv2.putText(frame, "SIGNS (hold): FIST = clear | ROCK-ON = undo | PALM = dark | SHAKA/PINKY = quit",
-                (40, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.65, CYAN, 2)
+        cv2.putText(frame, status_msg, (320, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.95, ORANGE, 3)
 
     cv2.imshow("Air Guitar", frame)
     cv2.waitKey(1)                                # pump OpenCV GUI events (no keyboard controls)
