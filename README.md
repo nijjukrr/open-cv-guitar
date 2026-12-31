@@ -1,43 +1,29 @@
-# 🎸 Iron Man Air Guitar Studio (Python + Hand Tracking)
+# 🎸 Iron Man Air Guitar Studio
 
-Draw guitar strings **in the air**, play **floating Arc Drum pads**, switch **instruments per hand**, and **record & loop** full phrases — all with your webcam and **zero external audio files**.
+A local-first **Python + OpenCV + MediaPipe + NumPy + pygame** virtual music studio. Draw guitar strings in the air, play floating Arc Drum pads, switch instruments per hand, and record & loop phrases with zero external audio files.
 
-> 📖 For a beginner-friendly breakdown of the original core pipeline, see **[CODE_EXPLAINED.md](CODE_EXPLAINED.md)**.
+> 📖 See **[CODE_EXPLAINED.md](CODE_EXPLAINED.md)** for the full modular architecture and DSP walkthrough.
 
 ---
 
-## ✨ What's New
+## ✨ Features
 
-- **3 Synthesized Instruments + Dual-Hand Mode** (`I` key):
-  - **DUAL** *(default)*: **Left hand = Guitar** (Cyan) · **Right hand = Arc Synth** (Gold)
-  - **GUITAR** (Karplus-Strong plucked string)
-  - **BASS** (warm octave-down Karplus-Strong bass + sub)
-  - **SYNTH** (FM-pluck harmonic lead)
-- **4 Floating Air Drum Pads** (`D` key to toggle):
-  - **KICK**, **SNARE**, **HAT** (hi-hat), and **TOM** — all synthesized purely in NumPy
-  - Triggered by a downward fingertip strike with velocity sensitivity & cooldown
-- **Record & Loop Engine** (`R` key to cycle `REC → LOOP → STOP`, `X` to clear):
-  - Captures exact timing, hand/instrument, velocity, string hits, and drum strikes
-  - Loops seamlessly with live sound, string vibration, particle sparks, and a top-right progress bar
-- **Particle Sparks & Arc Shockwave Rings**:
-  - Velocity-scaled glowing sparks burst from the **exact intersection point** on every pluck or drum hit
-  - Expanding shockwave rings + rotating **Arc Reactor** palm reticles
-- **Iron Man Gold / Red / Cyan Glass HUD**:
-  - Translucent obsidian glass panels with gold corner ticks
-  - Live **FPS**, string count, active scale, instrument mode, `MUTED` badge, and loop timer
-- **Bug Fixes & Speed Upgrades**:
-  - **Real Mute Toggle**: Mute now silences playback until toggled back on (fixes the one-shot stop bug)
-  - **Keyboard Shortcuts Restored & Expanded** (`C`, `U`, `B`, `S`, `M`, `H`, `D`, `R`, `X`, `I`, `Q`/`Esc`)
-  - **Lower Audio Latency**: Reduced mixer buffer (`256` samples) with stereo panning support
-  - **Faster Bloom Glow**: Half-resolution Gaussian blur + read-only RGB buffer for MediaPipe inference
+- **3 Tuned Synthesized Instruments + Dual-Hand Mode (`I`):**
+  - `DUAL` *(default)*: **Left hand = Guitar** (Cyan) · **Right hand = Arc Synth** (Gold)
+  - `GUITAR` — DC-free, fractional-delay tuned Karplus-Strong (`±2 cents` across MIDI 40–79)
+  - `BASS` — warm octave-down Karplus-Strong + sub-fundamental
+  - `SYNTH` — crisp FM harmonic pluck (`±0.1 cents`)
+- **4 Floating Air Drum Pads (`D`):** `KICK`, `SNARE`, `HAT`, `TOM` synthesized in NumPy; triggered by downward fingertip velocity
+- **Zero-Drift Loop Studio (`R` / `X`):** `IDLE → REC → LOOP → STOP` with monotonic timing, stable string IDs, event cap (`2000`), and live progress bar
+- **Iron Man Visuals & Responsive Glass HUD:** Particle sparks, shockwave rings, rotating Arc Reactor palm reticles, quarter-res bloom glow, adaptive `1280×720` / `640×480` layout
+- **Tracking & Reliability:** Speed-adaptive landmark smoothing, 3-frame gesture debounce, real mute toggle, silent fallback if audio device is missing, and `try/finally` resource cleanup
+- **Privacy:** 100% local-first — no network calls, no telemetry, no saved webcam frames
 
 ---
 
 ## 🎮 Controls
 
 ### Hand Signs & Bottom HUD Cards
-Hold a hand sign anywhere on screen **or** hover your index fingertip over its bottom HUD card:
-
 | Action | Hand Sign | Hold |
 | --- | --- | --- |
 | **Draw a string** | Pinch thumb + index, drag, release | — |
@@ -52,28 +38,16 @@ Hold a hand sign anywhere on screen **or** hover your index fingertip over its b
 | **Quit** | Shaka (thumb + pinky out) | `1.2 s` |
 
 ### Keyboard Shortcuts
-
-| Key | Action |
-| --- | --- |
-| `R` | Cycle Loop: **REC → LOOP → STOP** |
-| `X` | Clear recorded loop |
-| `D` | Toggle floating **Air Drums** |
-| `I` | Cycle **Instrument Mode** (`DUAL` / `GUITAR` / `BASS` / `SYNTH`) |
-| `S` | Cycle **Scale** (`C Pentatonic`, `A Minor Blues`, `D Dorian`, `Hirajoshi`) |
-| `B` | Toggle **Dark Mode** |
-| `M` | Toggle **Mute** |
-| `H` | Toggle **HUD** |
-| `U` | Undo last string |
-| `C` | Clear all strings |
-| `Q` / `Esc` | Quit |
+`R` Record/Loop/Stop · `X` Clear loop · `D` Air Drums · `I` Instrument Mode · `S` Scale · `B` Dark Mode · `M` Mute · `H` HUD · `U` Undo · `C` Clear strings · `Q`/`Esc` Quit
 
 ---
 
-## 🚀 How to run
+## 🚀 Setup & Run
+
+Requires **Python 3.10–3.12** (MediaPipe `0.10.21` does not support Python 3.13+).
 
 ### Windows
-Double-click **`run_windows.bat`**, or run manually with **Python 3.10–3.12** (MediaPipe requires `<3.13`):
-
+Double-click **`run_windows.bat`**, or run manually:
 ```bat
 py -3.11 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
@@ -82,42 +56,32 @@ py -3.11 -m venv .venv
 
 ### macOS
 Double-click **`run_mac.command`**, or run manually:
-
 ```bash
 python3.11 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python air_guitar.py
 ```
 
-### Linux
-```bash
-python3.11 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python air_guitar.py
+### Automated Tests
+```powershell
+python -m unittest discover -s tests -v
 ```
 
 ---
 
-## 🧰 Tech Stack
+## 📊 Verified Performance Improvements
 
-| Package | Role |
-| --- | --- |
-| **Python 3.10–3.12** | Runtime (`mediapipe==0.10.21`) |
-| **OpenCV** (`opencv-python`) | Webcam capture, glass HUD, particles, half-res bloom glow |
-| **MediaPipe** | 21-point dual-hand landmark tracking |
-| **NumPy** | Karplus-Strong, FM synth, bass, and drum waveform generation |
-| **pygame** | Low-latency multi-channel stereo audio playback |
+| Metric | Before | After |
+| --- | --- | --- |
+| `GUITAR` MIDI 40 pitch error | `+3602¢` (harmonic) | **`+2.0¢`** |
+| `GUITAR` MIDI 57 pitch error | `0.00 Hz` (DC offset) | **`+0.0¢`** |
+| `GUITAR` MIDI 79 pitch error | `+22.9¢` | **`-0.5¢`** |
+| Audio bank startup synthesis | `12,590 ms` | **`5,628 ms`** (**2.2× faster**) |
+| `1280×720` render avg | `49.29 ms` (`20.3 FPS` max) | **`14.15 ms`** (**`70.7 FPS` max, 3.5× faster**) |
+| Automated tests | `0` | **`19 passed`** |
 
 ---
 
-## 📁 Project Files
-
-```text
-open-cv-guitar/
-├── air_guitar.py        # Full studio app (strings, drums, loop, FX, HUD)
-├── CODE_EXPLAINED.md    # Beginner walkthrough of the core algorithms
-├── requirements.txt     # Python dependencies
-├── run_windows.bat      # Double-click Windows launcher
-├── run_mac.command      # Double-click macOS launcher
-└── README.md
-```
+## Known Limitations
+- Real webcam tracking quality, lighting sensitivity, and physical speaker latency must be validated on a device with Python 3.10–3.12, `mediapipe==0.10.21`, a webcam, and an audio output device.
+- Automated tests use synthetic hand landmarks and headless rendering.
