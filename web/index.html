@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Iron Man Air Guitar Studio</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <div id="stage">
+    <video id="webcam" playsinline autoplay muted></video>
+    <canvas id="canvas"></canvas>
+
+    <!-- Start / Unlock Overlay -->
+    <div id="overlay">
+      <div class="launch-card">
+        <div class="badge">LIVE WEB STUDIO · 100% LOCAL</div>
+        <h1>Iron Man<br /><span>Air Guitar Studio</span></h1>
+        <p>Draw glowing guitar strings in the air, play floating Arc Drums, switch instruments per hand, and loop phrases — right in your browser with zero audio files.</p>
+        <div class="actions">
+          <button id="btn-cam" class="primary">Start Camera Studio</button>
+          <button id="btn-mouse" class="secondary">Try with Mouse / Touch</button>
+        </div>
+        <div class="hint">Your webcam never leaves your device.</div>
+      </div>
+    </div>
+
+    <!-- Top-Left Glass Status -->
+    <div id="hud-tl" class="glass-panel hidden">
+      <div class="tl-row">
+        <span id="stat-strings">STRINGS: 0</span>
+        <span id="stat-fps">FPS: --</span>
+      </div>
+      <div id="stat-scale" class="scale-line">SCALE: C PENTATONIC</div>
+      <div id="stat-inst" class="inst-line">L:GUITAR R:SYNTH</div>
+    </div>
+
+    <!-- Center Toast -->
+    <div id="toast" class="glass-panel hidden"></div>
+
+    <!-- Top-Right Key Hints & Loop Status -->
+    <div id="hud-tr" class="hidden">
+      <div class="glass-panel key-hints">
+        <span><b>R</b> Loop</span>
+        <span><b>X</b> ClrLoop</span>
+        <span><b>D</b> Drums</span>
+        <span><b>I</b> Inst</span>
+        <span><b>S</b> Scale</span>
+        <span><b>M</b> Mute</span>
+      </div>
+      <div id="loop-pill" class="glass-panel hidden">
+        <span id="loop-text">REC ● 0.0s</span>
+        <div class="loop-bar"><div id="loop-fill"></div></div>
+      </div>
+    </div>
+
+    <!-- Bottom Dynamic Glass Dock with Real Hand Icons -->
+    <div id="dock" class="hidden"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
