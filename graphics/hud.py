@@ -2,12 +2,59 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+import math
 
 import cv2
 import numpy as np
 
 from core.configuration import CYAN, DIM, EMERALD, GLASS_BG, GOLD, RED, WHITE, ColorBGR
+
+_ICONS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
+_ICON_CACHE: Dict[str, Optional[np.ndarray]] = {}
+_SCALED_ICON_CACHE: Dict[Tuple[str, int], np.ndarray] = {}
+
+
+def _get_hand_icon_bgra(key: str, size: int) -> Optional[np.ndarray]:
+    """Load real hand PNG sprite once and cache resized BGRA copies."""
+    name = key.lower()
+    if name not in _ICON_CACHE:
+        path = _ICONS_DIR / f"{name}.png"
+        if path.exists():
+            img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+            _ICON_CACHE[name] = img if img is not None and img.ndim == 3 and img.shape[2] == 4 else None
+        else:
+            _ICON_CACHE[name] = None
+    base = _ICON_CACHE[name]
+    if base is None:
+        return None
+    cache_key = (name, int(size))
+    scaled = _SCALED_ICON_CACHE.get(cache_key)
+    if scaled is None:
+        scaled = cv2.resize(base, (int(size), int(size)), interpolation=cv2.INTER_AREA if size < base.shape[0] else cv2.INTER_LINEAR)
+        _SCALED_ICON_CACHE[cache_key] = scaled
+    return scaled
+
+
+def _blend_bgra(dst: np.ndarray, sprite: np.ndarray, cx: int, cy: int, opacity: float = 1.0) -> None:
+    """Alpha-blend a BGRA sprite centered at (cx, cy) onto a BGR frame safely."""
+    h, w = dst.shape[:2]
+    sh, sw = sprite.shape[:2]
+    x1 = cx - sw // 2
+    y1 = cy - sh // 2
+    x2 = x1 + sw
+    y2 = y1 + sh
+    cx1, cy1 = max(0, x1), max(0, y1)
+    cx2, cy2 = min(w, x2), min(h, y2)
+    if cx2 <= cx1 or cy2 <= cy1:
+        return
+    sx1, sy1 = cx1 - x1, cy1 - y1
+    sx2, sy2 = sx1 + (cx2 - cx1), sy1 + (cy2 - cy1)
+    roi = dst[cy1:cy2, cx1:cx2]
+    sub = sprite[sy1:sy2, sx1:sx2]
+    alpha = (sub[:, :, 3:4].astype(np.float32) / 255.0) * float(opacity)
+    roi[:] = (roi.astype(np.float32) * (1.0 - alpha) + sub[:, :, :3].astype(np.float32) * alpha).astype(np.uint8)
 
 SIGN_ORDER: Tuple[str, ...] = ("CLEAR", "UNDO", "DARK", "SCALE", "MUTE", "HUD", "QUIT")
 SIGNS: Dict[str, dict] = {
@@ -118,6 +165,54 @@ def hud_card_rects(width: int, height: int) -> List[Tuple[str, int, int, int, in
     ]
 
 
+def _draw_rounded_rect_mask(h: int, w: int, radius: int) -> np.ndarray:
+    mask = np.zeros((h, w), dtype=np.uint8)
+    r = max(1, min(radius, h // 2, w // 2))
+    cv2.rectangle(mask, (r, 0), (w - r, h), 255, -1)
+    cv2.rectangle(mask, (0, r), (w, h - r), 255, -1)
+    for cx, cy in ((r, r), (w - r, r), (r, h - r), (w - r, h - r)):
+        cv2.circle(mask, (cx, cy), r, 255, -1, cv2.LINE_AA)
+    return mask
+
+
+def draw_rounded_glass_card(
+    img: np.ndarray,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    border_col: ColorBGR,
+    border_w: int = 1,
+    alpha: float = 0.62,
+    radius: int = 14,
+    pulse_glow: float = 0.0,
+) -> None:
+    """Sleek rounded frosted-glass card with subtle sheen and optional active aura."""
+    h, w = img.shape[:2]
+    x1, y1 = max(0, x1), max(0, y1)
+    x2, y2 = min(w, x2), min(h, y2)
+    rw, rh = x2 - x1, y2 - y1
+    if rw <= 4 or rh <= 4:
+        return
+    r = max(2, min(radius, rh // 2, rw // 2))
+    roi = img[y1:y2, x1:x2]
+    mask = _draw_rounded_rect_mask(rh, rw, r)
+    m_f = (mask[:, :, None].astype(np.float32) / 255.0) * alpha
+
+    # Base obsidian glass + optional colored inner tint when active/pulsing
+    bg = np.array(GLASS_BG, dtype=np.float32)
+    if pulse_glow > 0.0:
+        bg = bg * (1.0 - 0.24 * pulse_glow) + np.array(border_col, dtype=np.float32) * (0.24 * pulse_glow)
+    blended = roi.astype(np.float32) * (1.0 - m_f) + bg * m_f
+    roi[:] = blended.astype(np.uint8)
+
+    # Subtle top specular glass rim
+    cv2.line(roi, (r, 1), (rw - r, 1), (220, 232, 248), 1, cv2.LINE_AA)
+    # Crisp rounded border
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(roi, contours, -1, border_col, border_w, cv2.LINE_AA)
+
+
 def draw_hud(
     frame: np.ndarray,
     *,
@@ -132,6 +227,7 @@ def draw_hud(
     active_progress: Dict[str, float],
     status_msg: str,
     show_status: bool,
+    now: float = 0.0,
 ) -> None:
     """Responsive Glass HUD supporting both 1280x720 and 640x480 without overlap."""
     h, w = frame.shape[:2]
@@ -206,53 +302,94 @@ def draw_hud(
                 bar_w = max(0, int((lp_w - 12) * loop_prog))
                 cv2.rectangle(frame, (lx1 + 6, ly2 - 6), (lx1 + 6 + bar_w, ly2 - 3), EMERALD, -1)
 
-    # Bottom sign dock
-    for key, x1, y1, x2, y2 in hud_card_rects(w, h):
+    # Bottom dynamic glass sign dock with REAL hand icon sprites
+    pulse = 0.5 + 0.5 * math.sin(now * 6.0)
+    for idx, (key, x1, y1, x2, y2) in enumerate(hud_card_rects(w, h)):
         cfg = SIGNS[key]
         prog = active_progress.get(key)
         active = prog is not None
         is_mute_on = key == "MUTE" and muted
-        border_col = RED if is_mute_on else (cfg["color"] if active else (75, 96, 112))
-        draw_glass_panel(
-            frame, x1, y1, x2, y2, border_col, 2 if (active or is_mute_on) else 1, alpha=0.72 if active else 0.58
+        # Gentle wave breathe across idle cards so the HUD feels alive
+        idle_glow = 0.08 * (0.5 + 0.5 * math.sin(now * 2.2 - idx * 0.6))
+        card_glow = (0.55 + 0.45 * pulse) if (active or is_mute_on) else idle_glow
+        border_col = RED if is_mute_on else (cfg["color"] if active else (84, 112, 134))
+
+        draw_rounded_glass_card(
+            frame,
+            x1,
+            y1,
+            x2,
+            y2,
+            border_col,
+            border_w=2 if (active or is_mute_on) else 1,
+            alpha=0.76 if (active or is_mute_on) else 0.60,
+            radius=14 if wide else 10,
+            pulse_glow=card_glow,
         )
+
+        # Icon bounce/scale when hovered/active
+        base_icon_sz = (y2 - y1) - (16 if wide else 12)
+        pop_scale = (1.10 + 0.10 * pulse) if active else (1.06 if is_mute_on else 1.0)
+        icon_sz = max(20, int(base_icon_sz * pop_scale))
+        sprite = _get_hand_icon_bgra(key, icon_sz)
+
         if wide:
-            badge_pad = 9
+            badge_pad = 8
             badge_sz = (y2 - y1) - 2 * badge_pad
-            bx1, by1 = x1 + badge_pad, y1 + badge_pad
-            bx2, by2 = bx1 + badge_sz, by1 + badge_sz
-            cv2.rectangle(frame, (bx1, by1), (bx2, by2), (38, 52, 64), -1)
-            cv2.rectangle(frame, (bx1, by1), (bx2, by2), border_col, 1, cv2.LINE_AA)
-            draw_hand_icon(frame, (bx1 + bx2) // 2, (by1 + by2) // 2, cfg, active or is_mute_on)
-            tx = bx2 + 10
+            icx = x1 + badge_pad + badge_sz // 2
+            icy = (y1 + y2) // 2
+            if sprite is not None:
+                # Subtle glow halo behind active hand icon
+                if active or is_mute_on:
+                    cv2.circle(frame, (icx, icy), badge_sz // 2, border_col, 1, cv2.LINE_AA)
+                _blend_bgra(frame, sprite, icx, icy, opacity=1.0 if (active or is_mute_on) else 0.92)
+            else:
+                bx1, by1 = x1 + badge_pad, y1 + badge_pad
+                bx2, by2 = bx1 + badge_sz, by1 + badge_sz
+                draw_hand_icon(frame, (bx1 + bx2) // 2, (by1 + by2) // 2, cfg, active or is_mute_on)
+
+            tx = x1 + badge_pad + badge_sz + 10
             cv2.putText(
                 frame,
                 "MUTED" if is_mute_on else cfg["title"],
-                (tx, y1 + 27),
+                (tx, y1 + 28),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.48,
+                0.50,
                 RED if is_mute_on else (cfg["color"] if active else WHITE),
                 2 if (active or is_mute_on) else 1,
                 cv2.LINE_AA,
             )
-            cv2.putText(frame, cfg["pose"], (tx, y1 + 48), cv2.FONT_HERSHEY_SIMPLEX, 0.37, GOLD if active else CYAN, 1, cv2.LINE_AA)
+            cv2.putText(
+                frame,
+                cfg["pose"],
+                (tx, y1 + 49),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.38,
+                GOLD if active else CYAN,
+                1,
+                cv2.LINE_AA,
+            )
         else:
+            if sprite is not None:
+                _blend_bgra(frame, sprite, (x1 + x2) // 2, (y1 + y2) // 2 - 4, opacity=0.95)
             label = "MUTED" if is_mute_on else cfg["title"]
-            (lw, lh), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.36, 1)
+            (lw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.30, 1)
             cv2.putText(
                 frame,
                 label,
-                ((x1 + x2 - lw) // 2, (y1 + y2 + lh) // 2),
+                ((x1 + x2 - lw) // 2, y2 - 5),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.36,
+                0.30,
                 RED if is_mute_on else (cfg["color"] if active else WHITE),
                 1,
                 cv2.LINE_AA,
             )
 
         if active:
-            fill_w = max(2, int((x2 - x1 - 6) * prog))
-            cv2.rectangle(frame, (x1 + 3, y2 - 5), (x1 + 3 + fill_w, y2 - 2), cfg["color"], -1)
+            fill_w = max(4, int((x2 - x1 - 12) * prog))
+            cv2.rectangle(frame, (x1 + 6, y2 - 6), (x1 + 6 + fill_w, y2 - 2), cfg["color"], -1)
+            # Bright glowing leading spark tip on the progress bar
+            cv2.circle(frame, (x1 + 6 + fill_w, y2 - 4), 4, WHITE, -1, cv2.LINE_AA)
 
     # Center feedback toast
     if show_status and status_msg:
